@@ -62,37 +62,30 @@ public sealed class SsrfIpAddressValidator : Validator.Validator, ISsrfIpAddress
 
         // Deny non-forwardable, private, shared, loopback, link-local, documentation,
         // benchmarking, multicast, and reserved address space.
-        return first != 0
-               && first != 10
-               && first != 127
-               && !(first == 100 && second is >= 64 and <= 127)
-               && !(first == 169 && second == 254)
-               && !(first == 172 && second is >= 16 and <= 31)
-               && !(first == 192 && second == 0 && third == 0)
-               && !(first == 192 && second == 0 && third == 2)
-               && !(first == 192 && second == 88 && third == 99)
-               && !(first == 192 && second == 168)
-               && !(first == 198 && second is 18 or 19)
-               && !(first == 198 && second == 51 && third == 100)
-               && !(first == 203 && second == 0 && third == 113)
-               && first < 224;
+        return first switch
+        {
+            0 or 10 or 127 or >= 224 => false,
+            100 => second is < 64 or > 127,
+            169 => second != 254,
+            172 => second is < 16 or > 31,
+            192 => second != 168 && !(second == 0 && third is 0 or 2) && !(second == 88 && third == 99),
+            198 => second is not (18 or 19) && !(second == 51 && third == 100),
+            203 => second != 0 || third != 113,
+            _ => true
+        };
     }
 
     private static bool IsPublicIpv6(ReadOnlySpan<byte> bytes)
     {
         // IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96) addresses can
         // otherwise conceal an IPv4 destination. Classify their suffix in place.
-        bool isIpv4Mapped = bytes[..10].IndexOfAnyExcept((byte)0) < 0
-                            && bytes[10] == 0xff
-                            && bytes[11] == 0xff;
-        bool isIpv4Compatible = bytes[..12].IndexOfAnyExcept((byte)0) < 0;
+        if (bytes[0] == 0)
+        {
+            if (bytes[..10].IndexOfAnyExcept((byte)0) >= 0 || bytes[10] != bytes[11] || bytes[10] is not (0 or 0xff))
+                return false;
 
-        if (isIpv4Mapped || isIpv4Compatible)
             return IsPublicIpv4(bytes[12..]);
-
-        // Unique-local (fc00::/7).
-        if ((bytes[0] & 0xfe) == 0xfc)
-            return false;
+        }
 
         // Only the currently allocated IANA global-unicast range (2000::/3) is allowed.
         if ((bytes[0] & 0xe0) != 0x20)
